@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>Cursed Kingdom – Soulslike</title>
+
+<style>
+body{
+    background:#050505;
+    margin:0;
+    overflow:hidden;
+    font-family:serif;
+    color:#ccc;
+}
+#ui{
+    position:absolute;
+    top:10px;left:10px;
+}
+.bar{
+    width:200px;height:12px;
+    margin-bottom:6px;
+    background:#222;
+    border:1px solid #555;
+}
+.fill{
+    height:100%;
+}
+#msg{
+    position:absolute;
+    bottom:20px;
+    width:100%;
+    text-align:center;
+    font-size:18px;
+    color:#bbb;
+}
+canvas{display:block;}
+</style>
+</head>
+
+<body>
+<canvas id="game"></canvas>
+
+<div id="ui">
+  <div>HP</div>
+  <div class="bar"><div id="hp" class="fill" style="background:#600"></div></div>
+
+  <div>Stamina</div>
+  <div class="bar"><div id="st" class="fill" style="background:#262"></div></div>
+
+  <div>Boss</div>
+  <div class="bar"><div id="boss" class="fill" style="background:#400"></div></div>
+</div>
+
+<div id="msg">Press SPACE to enter the Cursed Kingdom</div>
+
+<script>
+// =======================================================
+//  AUDIO ENGINE – eerie + combat + boss music
+// =======================================================
+const A = new (window.AudioContext||window.webkitAudioContext)();
+
+function tone(freq, time, vol=0.05){
+    const o=A.createOscillator();
+    const g=A.createGain();
+    o.frequency.value=freq;
+    g.gain.value=vol;
+    o.connect(g).connect(A.destination);
+    o.start();
+    o.stop(A.currentTime+time);
+}
+
+function sword(){
+    tone(220+Math.random()*120,.06,.07);
+    tone(80,.05,.1);
+}
+
+function hit(){
+    tone(60,.12,.12);
+}
+
+function eerie(){
+    tone(110,.4,.02);
+}
+
+function bossBeat(){
+    tone(90,.25,.08);
+    tone(45,.25,.1);
+}
+
+// =======================================================
+//  CANVAS SETUP
+// =======================================================
+const c=document.getElementById("game");
+const x=c.getContext("2d");
+c.width=innerWidth;
+c.height=innerHeight;
+
+function col(r,g,b,a=1){return`rgba(${r},${g},${b},${a})`}
+
+// =======================================================
+//  WORLD STYLE – ash gray / deep red / black
+// =======================================================
+function drawBG(){
+    const g=x.createLinearGradient(0,0,0,c.height);
+    g.addColorStop(0,"#0b0b0b");
+    g.addColorStop(1,"#181818");
+    x.fillStyle=g;
+    x.fillRect(0,0,c.width,c.height);
+
+    // fog
+    for(let i=0;i<40;i++){
+        x.fillStyle=col(120,120,120,.02);
+        x.fillRect(Math.random()*c.width,
+                   Math.random()*c.height,
+                   300,120);
+    }
+
+    // cursed symbols
+    x.strokeStyle=col(180,20,20,.15);
+    x.lineWidth=2;
+    for(let i=0;i<6;i++){
+        x.beginPath();
+        x.arc(Math.random()*c.width,
+              Math.random()*c.height,
+              40+Math.random()*60,0,6.28);
+        x.stroke();
+    }
+}
+
+// =======================================================
+//  ENTITIES
+// =======================================================
+class Ent{
+    constructor(x,y,h=40){
+        this.x=x;this.y=y;
+        this.hp=h;this.max=h;
+        this.r=16;
+    }
+    dist(e){
+        return Math.hypot(this.x-e.x,this.y-e.y);
+    }
+}
+
+const P=new Ent(400,300,120);
+P.st=100; P.maxSt=100;
+P.roll=0; P.atk=0;
+
+let enemies=[];
+let boss=null;
+let stage="start";
+let keys={};
+
+// =======================================================
+//  INPUT
+// =======================================================
+onkeydown=e=>{keys[e.key.toLowerCase()]=1}
+onkeyup=e=>{keys[e.key.toLowerCase()]=0}
+
+function press(k){return keys[k]}
+
+// =======================================================
+//  SPAWN
+// =======================================================
+function spawn(){
+    enemies=[];
+    for(let i=0;i<6;i++)
+        enemies.push(new Ent(
+            200+Math.random()*600,
+            120+Math.random()*400,
+            30));
+
+    boss=new Ent(900,300,220);
+    boss.r=26;
+}
+
+// =======================================================
+//  UPDATE
+// =======================================================
+function update(){
+    if(stage==="start"){
+        if(press(" ")) {stage="game"; spawn();}
+        return;
+    }
+
+    // stamina regen
+    P.st=Math.min(P.maxSt,P.st+.25);
+
+    // movement
+    let sp=2.2;
+    if(P.roll) sp=4.6;
+
+    if(press("w"))P.y-=sp;
+    if(press("s"))P.y+=sp;
+    if(press("a"))P.x-=sp;
+    if(press("d"))P.x+=sp;
+
+    // attack
+    if(press("j") && !P.atk){
+        P.atk=18;
+        sword();
+    }
+
+    // dodge roll
+    if(press("k") && !P.roll && P.st>25){
+        P.roll=20;
+        P.st-=25;
+        tone(160,.1,.05);
+    }
+
+    if(P.atk>0)P.atk--;
+    if(P.roll>0)P.roll--;
+
+    // enemy AI
+    enemies.forEach(e=>{
+        if(e.hp<=0)return;
+
+        const d=e.dist(P);
+        if(d>6){
+            e.x+=(P.x-e.x)/d*1.2;
+            e.y+=(P.y-e.y)/d*1.2;
+        }
+
+        // hit player
+        if(d<22 && !P.roll){
+            P.hp-=.15;
+            hit();
+        }
+
+        // player hitting enemy
+        if(P.atk>10 && d<34){
+            e.hp-=1.2;
+        }
+    });
+
+    // boss AI
+    if(boss && boss.hp>0){
+        const d=boss.dist(P);
+        if(d>10){
+            boss.x+=(P.x-boss.x)/d*1.6;
+            boss.y+=(P.y-boss.y)/d*1.6;
+        }
+
+        if(Math.random()<.01) bossBeat();
+
+        if(d<28 && !P.roll){
+            P.hp-=.35;
+            hit();
+        }
+
+        if(P.atk>10 && d<42){
+            boss.hp-=.9;
+        }
+    }
+
+    enemies=enemies.filter(e=>e.hp>0);
+
+    // win / lose
+    if(P.hp<=0) stage="dead";
+    if(boss && boss.hp<=0) stage="win";
+}
+
+// =======================================================
+//  RENDER
+// =======================================================
+function drawEnt(e,color){
+    x.fillStyle=color;
+    x.beginPath();
+    x.arc(e.x,e.y,e.r,0,6.28);
+    x.fill();
+}
+
+function render(){
+    drawBG();
+
+    // world props
+    x.fillStyle="#111";
+    for(let i=0;i<8;i++)
+        x.fillRect(120+i*160,140+Math.sin(i)*80,60,160);
+
+    // player
+    drawEnt(P,col(180,180,180));
+
+    // enemies
+    enemies.forEach(e=>drawEnt(e,col(90,20,20)));
+
+    // boss
+    if(boss && boss.hp>0)
+        drawEnt(boss,col(140,10,10));
+
+    // UI bars
+    hp.style.width=(P.hp/P.max*100)+"%";
+    st.style.width=(P.st/P.maxSt*100)+"%";
+    boss.style.width=(boss?boss.hp/boss.max*100:0)+"%";
+
+    if(stage==="dead")
+        msg.innerHTML="You have fallen. Press R to rise again.";
+    else if(stage==="win")
+        msg.innerHTML="The Cursed King is slain. The land breathes again.";
+    else if(stage==="game")
+        msg.innerHTML="";
+
+    if(stage==="dead" && press("r")){
+        P.hp=P.max; stage="game"; spawn();
+    }
+}
+
+// =======================================================
+//  LOOP
+// =======================================================
+setInterval(()=>{
+    if(Math.random()<.02) eerie();
+    update();
+    render();
+},1000/60);
+
+</script>
+</body>
+</html>
